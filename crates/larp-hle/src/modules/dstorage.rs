@@ -289,6 +289,10 @@ struct File {
     /// back after each read. A synchronous handle runs one read at a time,
     /// so workers sharing `file` would wait for each other's reads.
     readers: Mutex<Vec<std::fs::File>>,
+    /// Whether the host identified the file's drive as a seek-penalty device.
+    /// Kept separately from `no_readers`: the experimental HDD gate applies
+    /// across different files, not just handles for this file.
+    seek_penalty: Option<bool>,
     /// No more handles are opened: `file` is on a drive that seeks (or one
     /// the host can't tell), or the host refused to reopen it. Reads that
     /// find `readers` empty go through `file`, one at a time as before.
@@ -298,11 +302,28 @@ struct File {
     id: Option<store::FileId>,
 }
 
+/// Experimental, opt-in serialization of reads across files on seek-penalty
+/// devices. Decoding remains parallel; only the physical file-read stretch is
+/// serialized. This is deliberately disabled unless the user enables it.
+fn hdd_read_serialization_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var("LARP_DSTORAGE_HDD_SERIAL")
+            .or_else(|_| std::env::var("DARNER_DSTORAGE_HDD_SERIAL"))
+            .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+    })
+}
+
+/// Shared gate for the opt-in HDD experiment. One process-wide gate is
+/// intentionally used for the first experiment; it may serialize separate
+/// physical HDDs too, so benchmark before considering it for default use.
+static HDD_READ_GATE: Mutex<()> = Mutex::new(());
+
 impl File {
     /// `seeks`: whether the drive under `file` pays for seeks (`None`: the
     /// host can't tell). Reads go side by side only where it's known not to.
     fn new(file: std::fs::File, seeks: Option<bool>, id: Option<store::FileId>) -> Self {
-        File { file, readers: Mutex::new(Vec::new()), no_readers: AtomicBool::new(seeks != Some(false)), id }
+        File { file, readers: Mutex::new(Vec::new()), seek_penalty: seeks, no_readers: AtomicBool::new(seeks != Some(false)), id }
     }
 
     /// A handle of its own for one read: a returned one, else `file`
@@ -1422,6 +1443,14 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     }
     // SAFETY: a file object we created; the title keeps it open.
     let state = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
+    // Opt-in experiment: avoid competing random reads from separate files on
+    // the same spinning/seek-penalty storage path. Keep the guard through the
+    // physical read only; decompression and destination writes stay parallel.
+    let _hdd_gate = if state.seek_penalty == Some(true) && hdd_read_serialization_enabled() {
+        Some(HDD_READ_GATE.lock().unwrap_or_else(|e| e.into_inner()))
+    } else {
+        None
+    };
     let reader = state.reader();
     let file = reader.as_ref().unwrap_or(&state.file);
     let mut done = 0;
