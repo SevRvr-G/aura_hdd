@@ -2917,7 +2917,12 @@ fn ray_queries_partial(wine: bool) -> String {
 fn require_ray_queries(device: &ID3D12Device) {
     let tier = raytracing_tier(device);
     let wine = on_wine();
-    match ray_queries(tier, larp_core::switch::on("LARP_ALLOW_NO_RT")) {
+    // This experimental fork defaults to the no-host-RT path on GPUs without DXR.
+    // Such GPUs can still attempt to run the title, but ray-traced work is dropped;
+    // some scenes may stall or crash. Set LARP_REQUIRE_RT=1 to restore the strict refusal.
+    let allow_without = !larp_core::switch::on("LARP_REQUIRE_RT")
+        || larp_core::switch::on("LARP_ALLOW_NO_RT");
+    match ray_queries(tier, allow_without) {
         RayQueries::Supported => {}
         RayQueries::Partial => tracing::warn!("{}", ray_queries_partial(wine)),
         RayQueries::Unknown => {
