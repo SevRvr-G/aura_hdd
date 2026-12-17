@@ -39,6 +39,8 @@ if ($opt['stream_budget'] -notmatch '^(default|[1-9][0-9]{0,6})$') {
 
 # Only these switches: none taken over from the shell this is started in.
 Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item "env:$($_.Name)" }
+# Opt-in experiment: serialize physical reads across HDD-backed DStorage files.
+$env:LARP_DSTORAGE_HDD_SERIAL = '1'
 $env:LARP_CACHE_DIR = Join-Path $here 'cache'
 $env:LARP_DATA_DIR = Join-Path $here 'data'
 $env:LARP_FRAME_RATE = $opt['frame_rate']
