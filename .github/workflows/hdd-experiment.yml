@@ -1,0 +1,65 @@
+name: HDD experiment build
+
+on:
+  push:
+    branches: [hdd-vram-experiments]
+    paths:
+      - "apps/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/hdd-experiment.yml"
+      - "distro/AURA/bin/launch-aura.ps1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build AURA engine
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc -p larp
+
+      - name: Package drop-in test ZIP
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "aura-hdd-test"
+          New-Item -ItemType Directory -Force (Join-Path $stage "bin") | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/larp.exe" (Join-Path $stage "bin/aura.exe")
+          @'
+          AURA HDD SERIALIZATION EXPERIMENT
+
+          This is a DROP-IN ENGINE UPDATE, not a complete AURA installation.
+          Close the game and make a backup of your existing AURA\bin\aura.exe.
+          Extract this ZIP into your existing AURA folder and allow it to place
+          bin\aura.exe. Keep your existing launcher, data, saves, settings and
+          other AURA files.
+
+          The hdd-vram-experiments branch launcher enables the experimental
+          LARP_DSTORAGE_HDD_SERIAL=1 setting. If you use a different launcher,
+          it must set that environment variable before starting bin\aura.exe.
+
+          To roll back, restore your backed-up aura.exe. This experiment is
+          unbenchmarked and may reduce performance; it is not a verified fix.
+          '@ | Set-Content -Encoding UTF8 (Join-Path $stage "README-HDD-TEST.txt")
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath (Join-Path $env:RUNNER_TEMP "aura-hdd-experiment.zip") -Force
+
+      - name: Upload test ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-hdd-experiment
+          path: ${{ runner.temp }}/aura-hdd-experiment.zip
+          if-no-files-found: error
+          retention-days: 14
