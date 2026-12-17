@@ -38,21 +38,26 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP "aura-hdd-test"
           New-Item -ItemType Directory -Force (Join-Path $stage "bin") | Out-Null
           Copy-Item "target/x86_64-pc-windows-msvc/release/larp.exe" (Join-Path $stage "bin/aura.exe")
+          Copy-Item "distro/AURA/bin/launch-aura.ps1" (Join-Path $stage "bin/launch-aura.ps1")
           @'
           AURA HDD SERIALIZATION EXPERIMENT
 
-          This is a DROP-IN ENGINE UPDATE, not a complete AURA installation.
-          Close the game and make a backup of your existing AURA\bin\aura.exe.
-          Extract this ZIP into your existing AURA folder and allow it to place
-          bin\aura.exe. Keep your existing launcher, data, saves, settings and
-          other AURA files.
+          This ZIP contains a drop-in engine update AND the matching launcher script.
+          Close AURA before installing. Back up your existing:
+            AURA\bin\aura.exe
+            AURA\bin\launch-aura.ps1
 
-          The hdd-vram-experiments branch launcher enables the experimental
-          LARP_DSTORAGE_HDD_SERIAL=1 setting. If you use a different launcher,
-          it must set that environment variable before starting bin\aura.exe.
+          Extract this ZIP into your existing AURA folder and allow both files
+          under bin\ to be replaced. This launcher enables:
+            LARP_ALLOW_NO_RT=1
+            LARP_DSTORAGE_HDD_SERIAL=1
 
-          To roll back, restore your backed-up aura.exe. This experiment is
-          unbenchmarked and may reduce performance; it is not a verified fix.
+          Keep your existing game files, data, saves, settings and other AURA
+          files. This is not a complete AURA installation.
+
+          To roll back, restore both backed-up files. The no-RT option disables
+          host ray tracing; the HDD read-serialization experiment is unbenchmarked
+          and may reduce performance. Neither change guarantees stable gameplay.
           '@ | Set-Content -Encoding UTF8 (Join-Path $stage "README-HDD-TEST.txt")
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath (Join-Path $env:RUNNER_TEMP "aura-hdd-experiment.zip") -Force
 
