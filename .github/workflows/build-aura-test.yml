@@ -92,6 +92,11 @@ jobs:
             'Install: extract this ZIP, close the game, then run INSTALL-TEST.ps1.'
             'The script backs up engine\aura.exe and engine\shader-replace inside the AURA folder before replacing them.'
             'Your cache-aura folder is not modified or deleted.'
+            ''
+            'TEST SETTINGS:'
+            'Keep the existing launcher values: LARP_PIPELINE_WORKERS=4, LARP_COMPILE_RAM_LOW_MB=2048, stream budget=800 MB.'
+            'After the launcher clears old LARP_* variables, add: $env:LARP_CARD_BUDGET_MB = ''3334''' 
+            'This makes AURA aim for approximately 3174 MiB (3.1 GiB); it is a soft pressure target, not a hard VRAM limiter.'
             'Restore: run RESTORE-ORIGINAL.ps1 from the extracted ZIP.'
           ) | Set-Content -LiteralPath (Join-Path $stage 'BUILD.txt') -Encoding utf8
 
