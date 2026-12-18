@@ -676,12 +676,12 @@ fn threads() -> usize {
         return n.min(MOST_THREADS);
     }
     let cpus = std::thread::available_parallelism().map_or(8, |n| n.get());
-    // Empirical 6C/12T A/B benchmark (Ryzen 6C/12T city pure-CPU): 6 translators
-    // hit 43.00 median FPS (23.30 ms, cpu_med 6.00 ms) vs 40.80 FPS with 10
-    // (+2.20 FPS / +5.4%) because 10 translators oversubscribe 6 physical cores
-    // alongside the Xbox title threads. Half logical cores (6 on 12T, 8 on 16T+)
-    // keeps both title and translator threads off each other's cores.
-    (cpus / 2).clamp(2, 8)
+    // Keep deferred-list translation bounded on smaller CPUs. DirectStorage
+    // already uses roughly one worker per three logical processors on <=12T
+    // systems; using half the logical CPUs here can leave too little CPU time
+    // for decompression and world streaming while driving. Explicit
+    // LARP_THIN_THREADS still overrides this default for A/B testing.
+    cpus.div_ceil(3).clamp(2, 8)
 }
 
 fn start() {
