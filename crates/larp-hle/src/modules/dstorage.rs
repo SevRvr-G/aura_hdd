@@ -677,12 +677,24 @@ fn depth_now() -> (usize, usize) {
 /// A worker: runs the next read of the most deserving queue.
 fn work(scheduler: &'static Scheduler) {
     #[cfg(windows)]
-    // SAFETY: pseudo-handle is valid for the current thread; keep decompression below title threads.
-    unsafe {
-        windows_sys::Win32::System::Threading::SetThreadPriority(
-            windows_sys::Win32::System::Threading::GetCurrentThread(),
-            windows_sys::Win32::System::Threading::THREAD_PRIORITY_BELOW_NORMAL,
-        );
+    {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+            THREAD_PRIORITY_NORMAL,
+        };
+        // A/B diagnostic only: the VODKA stream-yield scheduler is not
+        // directly portable because AURA records command lists synchronously
+        // and has no matching thin-translation pressure bus. Let users test
+        // whether below-normal DirectStorage workers are being starved without
+        // changing the default policy or the worker count.
+        let asked = std::env::var("LARP_DSTORAGE_PRIORITY").unwrap_or_default();
+        let (priority, label) = match asked.trim().to_ascii_lowercase().as_str() {
+            "normal" | "0" | "off" => (THREAD_PRIORITY_NORMAL, "normal"),
+            _ => (THREAD_PRIORITY_BELOW_NORMAL, "below_normal"),
+        };
+        // SAFETY: pseudo-handle is valid for the current thread.
+        let applied = unsafe { SetThreadPriority(GetCurrentThread(), priority) } != 0;
+        tracing::debug!(priority = label, applied, "dstorage: worker priority");
     }
     let mut lanes = scheduler.lock();
     loop {
