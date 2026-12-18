@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - aura-1.1.2-stream-test
+      - aura-1.1.2-stream-test-vram31
     paths:
       - '.github/workflows/build-aura-test.yml'
       - 'apps/larp/**'
@@ -80,13 +81,13 @@ jobs:
           Copy-Item -LiteralPath 'target\shader-replace' -Destination $engine -Recurse
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $engine 'aura.exe')).Hash
           @(
-            'AURA 1.1.2 HDD streaming test build'
+            'AURA 1.1.2 HDD streaming + VRAM budget test build'
             "Source commit: ${{ github.sha }}"
-            'Branch: aura-1.1.2-stream-test'
+            'Branch: aura-1.1.2-stream-test-vram31'
             "Runtime SHA-256: $hash"
             "Build date UTC: $([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss'))"
             'Target: x86_64-pc-windows-msvc, x86-64-v3'
-            'Change: reduce default deferred-list translator count to one-third of logical processors (4 on 12 logical threads).'
+            'Changes: preserve the HDD streaming test baseline; add optional LARP_CARD_BUDGET_MB soft card-memory budget. The launcher can set it per run.'
             ''
             'Install: extract this ZIP, close the game, then run INSTALL-TEST.ps1.'
             'The script backs up engine\aura.exe and engine\shader-replace inside the AURA folder before replacing them.'
@@ -143,14 +144,14 @@ jobs:
           Write-Host 'cache-aura was not touched.'
           '@ | Set-Content -LiteralPath (Join-Path $stage 'RESTORE-ORIGINAL.ps1') -Encoding utf8
 
-          $zip = Join-Path $env:RUNNER_TEMP 'aura-1.1.2-stream-test.zip'
+          $zip = Join-Path $env:RUNNER_TEMP 'aura-1.1.2-stream-test-vram31.zip'
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal -Force
           Write-Host "Package ready: $zip"
 
       - name: Upload portable test build
         uses: actions/upload-artifact@v4
         with:
-          name: aura-1.1.2-stream-test
+          name: aura-1.1.2-stream-test-vram31
           path: ${{ runner.temp }}\aura-1.1.2-stream-test.zip
           if-no-files-found: error
           retention-days: 14
