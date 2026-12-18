@@ -1,0 +1,156 @@
+name: AURA 1.1.2 HDD test build
+
+on:
+  push:
+    branches:
+      - aura-1.1.2-stream-test
+    paths:
+      - '.github/workflows/build-aura-test.yml'
+      - 'apps/larp/**'
+      - 'crates/**'
+      - 'shaders/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aura-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Check out exact test branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Locate DirectX Shader Compiler
+        run: |
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $dxc = Get-ChildItem -LiteralPath $kits -Directory -ErrorAction Stop |
+            Sort-Object { try { [version]$_.Name } catch { [version]'0.0' } } -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64\dxc.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+          if (-not $dxc) { throw 'DXC not found in the Windows SDK on this runner.' }
+          "DXC=$dxc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Using $dxc"
+
+      - name: Build AURA runtime and replacement shaders
+        env:
+          RUSTFLAGS: -C target-cpu=x86-64-v3
+          AURA_BUILD_ID: ${{ github.sha }}
+        run: |
+          cargo --version
+          rustc --version
+          cargo build --release --locked --target x86_64-pc-windows-msvc -p larp --target-dir target -j 4
+          $exe = 'target\x86_64-pc-windows-msvc\release\aura.exe'
+          $shaders = 'target\shader-replace'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing runtime executable: $exe" }
+          if (-not (Test-Path -LiteralPath $shaders -PathType Container)) { throw "Missing compiled replacement shaders: $shaders" }
+          $shaderFiles = @(Get-ChildItem -LiteralPath $shaders -File)
+          if ($shaderFiles.Count -eq 0) { throw 'No replacement shader outputs were produced.' }
+          Write-Host "Built aura.exe and $($shaderFiles.Count) replacement shader files."
+
+      - name: Assemble portable overlay and recovery scripts
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'aura-test-package'
+          $engine = Join-Path $stage 'engine'
+          New-Item -ItemType Directory -Path $engine -Force | Out-Null
+          Copy-Item -LiteralPath 'target\x86_64-pc-windows-msvc\release\aura.exe' -Destination $engine
+          Copy-Item -LiteralPath 'target\shader-replace' -Destination $engine -Recurse
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $engine 'aura.exe')).Hash
+          @(
+            'AURA 1.1.2 HDD streaming test build'
+            "Source commit: ${{ github.sha }}"
+            'Branch: aura-1.1.2-stream-test'
+            "Runtime SHA-256: $hash"
+            "Build date UTC: $([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss'))"
+            'Target: x86_64-pc-windows-msvc, x86-64-v3'
+            'Change: reduce default deferred-list translator count to one-third of logical processors (4 on 12 logical threads).'
+            ''
+            'Install: extract this ZIP, close the game, then run INSTALL-TEST.ps1.'
+            'The script backs up engine\aura.exe and engine\shader-replace inside the AURA folder before replacing them.'
+            'Your cache-aura folder is not modified or deleted.'
+            'Restore: run RESTORE-ORIGINAL.ps1 from the extracted ZIP.'
+          ) | Set-Content -LiteralPath (Join-Path $stage 'BUILD.txt') -Encoding utf8
+
+          @'
+          param([string]$AuraDirectory = 'C:\GTA6_SSD\AURA')
+          $ErrorActionPreference = 'Stop'
+          $sourceEngine = Join-Path $PSScriptRoot 'engine'
+          $targetEngine = Join-Path $AuraDirectory 'engine'
+          if (-not (Test-Path -LiteralPath (Join-Path $sourceEngine 'aura.exe'))) { throw 'The package engine\aura.exe is missing.' }
+          if (-not (Test-Path -LiteralPath (Join-Path $targetEngine 'aura.exe'))) { throw "AURA installation not found at $AuraDirectory." }
+          if (-not (Test-Path -LiteralPath (Join-Path $targetEngine 'shader-replace'))) { throw 'Original shader-replace folder not found; refusing an incomplete backup.' }
+          $backup = Join-Path $AuraDirectory ('backup-original-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+          New-Item -ItemType Directory -Path (Join-Path $backup 'engine') -Force | Out-Null
+          Copy-Item -LiteralPath (Join-Path $targetEngine 'aura.exe') -Destination (Join-Path $backup 'engine')
+          Copy-Item -LiteralPath (Join-Path $targetEngine 'shader-replace') -Destination (Join-Path $backup 'engine') -Recurse
+          try {
+            Remove-Item -LiteralPath (Join-Path $targetEngine 'shader-replace') -Recurse -Force
+            Copy-Item -LiteralPath (Join-Path $sourceEngine 'aura.exe') -Destination $targetEngine -Force
+            Copy-Item -LiteralPath (Join-Path $sourceEngine 'shader-replace') -Destination $targetEngine -Recurse
+            Write-Host "Test build installed. Original files backed up at: $backup"
+            Write-Host 'cache-aura was not touched.'
+          } catch {
+            Copy-Item -LiteralPath (Join-Path $backup 'engine\aura.exe') -Destination $targetEngine -Force
+            if (Test-Path -LiteralPath (Join-Path $targetEngine 'shader-replace')) { Remove-Item -LiteralPath (Join-Path $targetEngine 'shader-replace') -Recurse -Force }
+            Copy-Item -LiteralPath (Join-Path $backup 'engine\shader-replace') -Destination $targetEngine -Recurse
+            throw
+          }
+          '@ | Set-Content -LiteralPath (Join-Path $stage 'INSTALL-TEST.ps1') -Encoding utf8
+
+          @'
+          param(
+            [string]$AuraDirectory = 'C:\GTA6_SSD\AURA',
+            [string]$BackupDirectory = ''
+          )
+          $ErrorActionPreference = 'Stop'
+          if (-not $BackupDirectory) {
+            $backup = Get-ChildItem -LiteralPath $AuraDirectory -Directory -Filter 'backup-original-*' |
+              Sort-Object Name -Descending | Select-Object -First 1
+            if (-not $backup) { throw "No backup-original-* folder found in $AuraDirectory." }
+            $BackupDirectory = $backup.FullName
+          }
+          $backupEngine = Join-Path $BackupDirectory 'engine'
+          $targetEngine = Join-Path $AuraDirectory 'engine'
+          if (-not (Test-Path -LiteralPath (Join-Path $backupEngine 'aura.exe'))) { throw 'Backup aura.exe is missing.' }
+          if (-not (Test-Path -LiteralPath (Join-Path $backupEngine 'shader-replace'))) { throw 'Backup shader-replace folder is missing.' }
+          Copy-Item -LiteralPath (Join-Path $backupEngine 'aura.exe') -Destination $targetEngine -Force
+          if (Test-Path -LiteralPath (Join-Path $targetEngine 'shader-replace')) { Remove-Item -LiteralPath (Join-Path $targetEngine 'shader-replace') -Recurse -Force }
+          Copy-Item -LiteralPath (Join-Path $backupEngine 'shader-replace') -Destination $targetEngine -Recurse
+          Write-Host "Original AURA files restored from $BackupDirectory"
+          Write-Host 'cache-aura was not touched.'
+          '@ | Set-Content -LiteralPath (Join-Path $stage 'RESTORE-ORIGINAL.ps1') -Encoding utf8
+
+          $zip = Join-Path $env:RUNNER_TEMP 'aura-1.1.2-stream-test.zip'
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal -Force
+          Write-Host "Package ready: $zip"
+
+      - name: Upload portable test build
+        uses: actions/upload-artifact@v4
+        with:
+          name: aura-1.1.2-stream-test
+          path: ${{ runner.temp }}\aura-1.1.2-stream-test.zip
+          if-no-files-found: error
+          retention-days: 14
