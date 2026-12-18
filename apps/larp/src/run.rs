@@ -15,6 +15,16 @@ pub fn run(
     title_args: &[String],
 ) -> Result<()> {
     use std::sync::Arc;
+    // Optional per-run card budget for low-VRAM test builds. The explicit CLI
+    // argument wins; otherwise LARP_CARD_BUDGET_MB may be set by the launcher.
+    let card_budget = card_budget.or_else(|| {
+        std::env::var("LARP_CARD_BUDGET_MB").ok().and_then(|value| {
+            value.trim().parse::<u64>().ok().filter(|&mb| mb > 0).or_else(|| {
+                tracing::warn!(value, "ignoring invalid LARP_CARD_BUDGET_MB");
+                None
+            })
+        })
+    });
     use larp_hle::{HleResolver, HostPolicy};
     use larp_loader::{BindReport, UnimplementedPolicy, WithTitleDlls};
 
